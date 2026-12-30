@@ -21,6 +21,7 @@ export const RETRYABLE_ERROR_PATTERNS = [
 	/quota.?protection/i,
 	/key.?limit.?exceeded/i,
 	/usage\s+limit\s+has\s+been\s+reached/i,
+	/(?:hit|reached|exceeded)\s+(?:(?:your|the)\s+)?(?:daily|weekly|monthly|usage)\s+limit/i,
 	/service.?unavailable/i,
 	/overloaded/i,
 	/temporarily.?unavailable/i,

@@ -76,6 +76,8 @@ agent options (including standalone plugin-file settings) override legacy
 agent settings; an empty per-agent chain uses the global chain. Non-empty per-agent chains take
 precedence over the global chain. As on v1, an opted-in agent's configured
 primary model is included as a recovery candidate after a manual model switch.
+An absent legacy field does not clear an explicit plugin chain; an explicitly
+empty legacy or plugin chain is distinct from an absent field.
 
 For a local checkout on v2, configure the package directory, not a built file:
 
@@ -433,7 +435,7 @@ These errors trigger fallback automatically without any configuration:
 | Error type | Trigger |
 |------------|---------|
 | Rate limit | HTTP 429, "rate limit", "too many requests" |
-| Quota | "quota exceeded", "quota protection", "usage limit reached", "credit balance too low" |
+| Quota | OpenCode `provider.quota`, "quota exceeded", "quota protection", "usage limit reached", "hit your weekly limit", "credit balance too low" |
 | Service unavailable | HTTP 503/529, "service unavailable", "overloaded", "temporarily unavailable" |
 | Server error | HTTP 500, 502, 504 |
 | Model not found | "model not found", "model not supported", "model is not available" |

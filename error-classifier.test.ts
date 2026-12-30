@@ -64,6 +64,18 @@ describe("error-classifier", () => {
 				expect(isRetryableError(error, DEFAULT_CONFIG.retry_on_errors)).toBe(true)
 			})
 
+			test("#then recognizes weekly limits with or without a provider quota type", () => {
+				const message = "You've hit your weekly limit · resets 7pm (America/Los_Angeles)"
+				for (const error of [
+					{ type: "provider.quota", message },
+					{ message },
+					{ message: "You have reached your monthly limit" },
+				]) {
+					expect(isRetryableError(error, DEFAULT_CONFIG.retry_on_errors)).toBe(true)
+				}
+				expect(isRetryableError({ type: "provider.auth", message: "Invalid key" }, DEFAULT_CONFIG.retry_on_errors)).toBe(false)
+			})
+
 			test("#then returns true for too many requests messages", () => {
 				const error = { message: "Too many requests" }
 				expect(isRetryableError(error, DEFAULT_CONFIG.retry_on_errors)).toBe(true)

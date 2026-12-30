@@ -603,6 +603,62 @@ describe("setupV2 legacy OpenCode agent configuration", () => {
 		expect(f.switches[0]?.model.id).toBe("explicit")
 	})
 
+	test("an omitted legacy field preserves explicit per-agent chains, including new sessions", async () => {
+		const f = await fixture({
+			timeout_seconds: 0,
+			agents: {
+				build: { fallback_models: ["backup/explicit"] },
+				writer: { fallback_models: ["backup/special#balanced"] },
+			},
+		})
+		await invokeContext(f)
+		stepStarted(f)
+		failure(f)
+		await until(() => f.prompts.length === 1, "explicit fallback without legacy field")
+		expect(f.switches[0]?.model.id).toBe("explicit")
+
+		await invokeContext(f, "writer-session", "writer")
+		stepStarted(f, "writer-session", "writer-message", "writer")
+		failure(f, "writer-session", "writer-message")
+		await until(() => f.prompts.length === 2, "writer's independent fallback")
+		expect(f.switches[1]?.model).toEqual({ providerID: "backup", id: "special", variant: "balanced" })
+	})
+
+	test("an explicit empty chain overrides legacy and uses the global chain", async () => {
+		const f = await fixture({
+			timeout_seconds: 0, fallback_models: ["backup/global"],
+			agents: { build: { fallback_models: [] } },
+		}, [agent(["backup/b"])])
+		await invokeContext(f)
+		failure(f)
+		await until(() => f.prompts.length === 1, "global fallback after explicit empty chain")
+		expect(f.switches[0]?.model.id).toBe("global")
+	})
+
+	test("a removed legacy field clears the old chain but retains explicit options", async () => {
+		const configured = agent(["backup/b"])
+		const f = await fixture({ timeout_seconds: 0, agents: { build: { fallback_models: ["backup/explicit"] } } }, [configured])
+		await invokeContext(f)
+		delete configured.request.body!.fallback_models
+		await invokeContext(f)
+		failure(f)
+		await until(() => f.prompts.length === 1, "explicit fallback after legacy field removal")
+		expect(f.switches[0]?.model.id).toBe("explicit")
+	})
+
+	test("a provider quota without a status switches to the agent fallback", async () => {
+		const f = await fixture({ timeout_seconds: 0, agents: { build: { fallback_models: ["backup/explicit"] } } })
+		await invokeContext(f)
+		stepStarted(f)
+		const quota = { type: "provider.quota", message: "Quota is exhausted", response: { body: '{"status":"rejected"}' } }
+		const retry = { ...retryEvent(), error: quota }
+		f.callbacks.get("retry")!(retry)
+		expect(retry.decision).toEqual({ retry: false })
+		failure(f, sessionID, "assistant-1", quota)
+		await until(() => f.prompts.length === 1, "quota fallback")
+		expect(f.switches[0]?.model.id).toBe("explicit")
+	})
+
 	test("an empty legacy chain uses the global chain without opting into primary recovery", async () => {
 		const f = await fixture({ timeout_seconds: 0, fallback_models: ["backup/global"] }, [agent([])])
 		await invokeContext(f, sessionID, "build", backupB)

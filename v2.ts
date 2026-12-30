@@ -7,7 +7,8 @@ import { DEFAULT_CONFIG, PLUGIN_NAME } from "./constants"
 import { loadPluginConfig } from "./plugin-config"
 import { mergeAgentConfigs, normalizeFallbackModelsField, readFallbackModels } from "./config-reader"
 import { createFallbackState, planFallback, commitFallback, isModelInCooldown } from "./fallback-state"
-import { isRetryableError, isProviderWideRateLimitError } from "./error-classifier"
+import { isProviderWideRateLimitError } from "./error-classifier"
+import { isV2RetryableError } from "./v2-error"
 import { FALLBACK_CONTINUATION_PROMPT } from "./continuation-prompt"
 import { logInfo, logError } from "./logger"
 import { installV2ForegroundTaskFallback, readV2ForegroundSubagentOutput } from "./v2-foreground-task"
@@ -139,16 +140,25 @@ export async function setupV2(ctx: Plugin.Context) {
 		try {
 			const lookupSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
 			const { data: agent } = await withSignal(ctx.agent.get({ agentID, location: { directory: ctx.location.directory } }), lookupSignal)
-			const models = normalizeFallbackModelsField(agent.request.body?.fallback_models).flatMap((model) => {
+			const legacyModels = agent.request?.body?.fallback_models
+			const models = normalizeFallbackModelsField(legacyModels).flatMap((model) => {
 				try { return [modelName(parseModelRef(model))] } catch (error) {
 					logError("V2 invalid legacy fallback model ignored", { agent: agentID, model, error: String(error) })
 					return []
 				}
 			})
-			const value = { model: agent.model && modelName(agent.model), fallback_models: models }
+			const value = {
+				model: agent.model && modelName(agent.model),
+				...(legacyModels !== undefined ? { fallback_models: models } : {}),
+			}
 			if (JSON.stringify(resolvedAgents[agentID]) !== JSON.stringify(value)) {
 				resolvedAgents[agentID] = value
-				logInfo("V2 agent fallback configuration loaded", { directory: ctx.location.directory, agent: agentID, ...value })
+				const explicit = agents[agentID]?.fallback_models
+				const effective = explicit !== undefined ? normalizeModels(explicit) : models
+				logInfo("V2 agent fallback configuration loaded", {
+					directory: ctx.location.directory, agent: agentID, ...value,
+					fallback_models: effective.length ? effective : globalModels,
+				})
 			}
 		} catch (error) {
 			logError("V2 agent fallback configuration unavailable", { agent: agentID, error: String(error) })
@@ -191,7 +201,7 @@ export async function setupV2(ctx: Plugin.Context) {
 	const plan = (sessionID: string, state: SessionState, error: unknown, timeout = false) => {
 		if (disposed || state.cancelled || !streamHealthy) return
 		if (state.requestKind !== "primary") return
-		if (!timeout && !isRetryableError(error, config.retry_on_errors, config.retryable_error_patterns)) return
+		if (!timeout && !isV2RetryableError(error, config.retry_on_errors, config.retryable_error_patterns)) return
 		if (state.pending) return state.pending
 		const blockedProvider = isProviderWideRateLimitError(error) ? state.fallback.currentModel.split("/")[0] : undefined
 		const result = planFallback(sessionID, state.fallback, chain(state.agent), config, blockedProvider)
@@ -302,7 +312,7 @@ export async function setupV2(ctx: Plugin.Context) {
 		if (!state || state.requestKind !== "primary" || state.agent !== event.agent || state.fallback.currentModel !== modelName(event.model)) return
 		if (plan(event.sessionID, state, event.error)) event.decision = { retry: false }
 		else if (!disposed && !state.cancelled && streamHealthy && state.ownedExecution &&
-			isRetryableError(event.error, config.retry_on_errors, config.retryable_error_patterns)) {
+			isV2RetryableError(event.error, config.retry_on_errors, config.retryable_error_patterns)) {
 			// Once recovery owns this turn, exhaustion must reach the host's final
 			// failure instead of starting another native backoff loop on the last model.
 			// The execution.failed event remains authoritative for final delivery.

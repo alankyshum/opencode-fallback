@@ -5,7 +5,8 @@ import type { OpenCodeEvent } from "@opencode/client"
 import type { FallbackPlan, FallbackPluginConfig, FallbackState } from "./types"
 import { PLUGIN_NAME } from "./constants"
 import { createFallbackState, planFallback, commitFallback } from "./fallback-state"
-import { isRetryableError, isProviderWideRateLimitError, getErrorMessage } from "./error-classifier"
+import { isProviderWideRateLimitError, getErrorMessage } from "./error-classifier"
+import { isV2RetryableError } from "./v2-error"
 import { logError, logInfo } from "./logger"
 import type { FallbackNotifyInput } from "./v2-notifications"
 
@@ -408,7 +409,7 @@ export async function installV2CompactionFallback(
 					return
 				}
 				first ??= outcome.error
-				if (!outcome.forceFallback && !isRetryableError(outcome.error, config.retry_on_errors, config.retryable_error_patterns)) throw exhausted(first)
+				if (!outcome.forceFallback && !isV2RetryableError(outcome.error, config.retry_on_errors, config.retryable_error_patterns)) throw exhausted(first)
 				const blocked = isProviderWideRateLimitError(outcome.error) ? state.currentModel.split("/")[0] : undefined
 				const next = planFallback(event.sessionID, state, chain, config, blocked)
 				if (!next.success) throw exhausted(first)
@@ -497,7 +498,7 @@ export async function installV2CompactionFallback(
 
 	const retry = (event: RetryEvent) => {
 		const record = children.get(event.sessionID)
-		if (!record || !isRetryableError(event.error, config.retry_on_errors, config.retryable_error_patterns)) return
+		if (!record || !isV2RetryableError(event.error, config.retry_on_errors, config.retryable_error_patterns)) return
 		// Native retry would repeat the same child model. Take over only when the chain can advance.
 		const blocked = isProviderWideRateLimitError(event.error) ? record.state.currentModel.split("/")[0] : undefined
 		if (planFallback(event.sessionID, record.state, record.chain, config, blocked).success) {
